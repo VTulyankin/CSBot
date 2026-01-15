@@ -1,67 +1,65 @@
-from telegram.ext import Application, CommandHandler, MessageHandler, filters, ConversationHandler
+import logging
 
-from tokens import BOT_TOKEN
-from handlers import *
+from telegram import Update
+
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    CallbackQueryHandler,
+    MessageHandler,
+    filters,
+    ConversationHandler,
+    ChatMemberHandler,
+    PicklePersistence
+)
+
+from handlers import dispatch_start, dispatch_callback, dispatch_menu
+from admin.handlers_admin import handle_group_callback, handle_chat_member_update, \
+    initialize_admin_cache
+from user.handlers_user import handle_text_input, handle_photo_input
+from tokens import TOKEN
 
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     level=logging.INFO
 )
 
+logger = logging.getLogger(__name__)
+
+
+async def post_init(application: Application):
+    await initialize_admin_cache(application)
+
 
 def main():
-    application = Application.builder().token(BOT_TOKEN).build()
-
-    application.add_handler(CommandHandler("start", start))
+    persistence = PicklePersistence(filepath='bot_persistence.pkl')
+    application = Application.builder().token(TOKEN).persistence(persistence).post_init(post_init).build()
 
     conv_handler = ConversationHandler(
-        entry_points=[
-            MessageHandler(filters.Regex("^(Создать заявку)$"), main_menu)
-        ],
+        entry_points=[CommandHandler('start', dispatch_start)],
         states={
-            CATEGORY: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, select_category)
+            ConversationHandler.WAITING: [
+                CallbackQueryHandler(dispatch_callback),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_input),
+                MessageHandler(filters.PHOTO, handle_photo_input),
             ],
-            ISSUE_TYPE: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, select_issue_type)
-            ],
-            PROBLEM_SELECTION: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, select_problem)
-            ],
-            INSTRUCTIONS_STEP: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_instructions_response)
-            ],
-            DESCRIPTION: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_description)
-            ],
-            FULL_NAME: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_full_name)
-            ],
-            DEPARTMENT: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_department)
-            ],
-            CONTACT: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_contact)
-            ],
-            PHOTO: [
-                MessageHandler(filters.TEXT | filters.PHOTO, get_photo)
-            ],
-            INVENTORY: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_inventory)
-            ]
         },
-        fallbacks=[]
+        fallbacks=[
+            CommandHandler('start', dispatch_start),
+            CommandHandler('menu', dispatch_menu)
+        ],
+        allow_reentry=True,
+        per_chat=True,
+        persistent=True,
+        name='main_conversation'
     )
 
     application.add_handler(conv_handler)
+    application.add_handler(CallbackQueryHandler(handle_group_callback))
+    application.add_handler(ChatMemberHandler(handle_chat_member_update, ChatMemberHandler.MY_CHAT_MEMBER))
 
-    application.add_handler(
-        MessageHandler(filters.Regex("^(Мои заявки)$"), main_menu)
-    )
-
-    print("Бот запущен...")
-    application.run_polling()
+    application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
